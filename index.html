@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P2P Tic-Tac-Toe</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #1d2330; --muted: #6b7280;
+    --line: #d6dae1; --x: #2563eb; --o: #e11d48; --btn: #1d2330; --btn-text: #fff;
+    --win: #fde68a; --ok: #16a34a; --bad: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --card: #181b21; --text: #e7e9ee; --muted: #9aa1ad;
+      --line: #2c313a; --x: #60a5fa; --o: #fb7185; --btn: #e7e9ee; --btn-text: #0f1115;
+      --win: #5a4a10; --ok: #4ade80; --bad: #f87171;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; justify-content: center; padding: 32px 16px;
+  }
+  main { width: 100%; max-width: 460px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; font-size: .95rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  .hidden { display: none !important; }
+  button {
+    font: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 10px 16px;
+    background: var(--btn); color: var(--btn-text); font-weight: 600;
+  }
+  button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .row > button { flex: 1; }
+  label { display: block; font-weight: 600; margin: 16px 0 6px; }
+  label:first-child { margin-top: 0; }
+  .hint { color: var(--muted); font-size: .875rem; margin: 4px 0 8px; }
+  textarea {
+    width: 100%; height: 90px; resize: vertical; font: 12px/1.3 ui-monospace, Consolas, monospace;
+    background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px;
+    word-break: break-all;
+  }
+  .actions { margin-top: 8px; display: flex; gap: 8px; align-items: center; }
+  .msg { font-size: .875rem; color: var(--muted); }
+  .msg.err { color: var(--bad); }
+
+  #status { font-size: 1.15rem; font-weight: 600; text-align: center; margin-bottom: 14px; min-height: 1.6em; }
+  .board {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    width: 100%; max-width: 330px; margin: 0 auto;
+  }
+  .cell {
+    aspect-ratio: 1; font-size: clamp(2.5rem, 14vw, 4rem); font-weight: 700; padding: 0;
+    background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .cell.X { color: var(--x); }
+  .cell.O { color: var(--o); }
+  .cell.win { background: var(--win); }
+  .cell:disabled { opacity: 1; cursor: default; }
+  .cell.playable:hover { border-color: var(--muted); }
+  .score { display: flex; justify-content: center; gap: 22px; margin: 16px 0; font-size: .95rem; color: var(--muted); }
+  .score b { color: var(--text); }
+  .conn { display: flex; align-items: center; gap: 6px; justify-content: center; font-size: .85rem; color: var(--muted); margin-top: 14px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .dot.off { background: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tic-Tac-Toe</h1>
+  <p class="sub">Peer-to-peer over WebRTC. No game server: you swap two codes with your opponent (chat, email, anything).</p>
+
+  <!-- Choose role -->
+  <section id="choose" class="card">
+    <div class="row">
+      <button id="btnHost">Host a game</button>
+      <button id="btnJoin" class="secondary">Join a game</button>
+    </div>
+  </section>
+
+  <!-- Host flow -->
+  <section id="hostView" class="card hidden">
+    <label>1. Send this invite code to your opponent</label>
+    <textarea id="hostOffer" readonly placeholder="Generating invite code…"></textarea>
+    <div class="actions">
+      <button id="copyOffer" class="secondary" disabled>Copy</button>
+      <span class="msg" id="hostOfferMsg"></span>
+    </div>
+
+    <label for="hostAnswer">2. Paste their reply code here</label>
+    <textarea id="hostAnswer" placeholder="Reply code from your opponent"></textarea>
+    <div class="actions">
+      <button id="btnConnect">Connect</button>
+      <span class="msg" id="hostMsg"></span>
+    </div>
+  </section>
+
+  <!-- Join flow -->
+  <section id="joinView" class="card hidden">
+    <label for="joinOffer">1. Paste the invite code from the host</label>
+    <textarea id="joinOffer" placeholder="Invite code from the host"></textarea>
+    <div class="actions">
+      <button id="btnReply">Create reply code</button>
+      <span class="msg" id="joinMsg"></span>
+    </div>
+
+    <div id="joinStep2" class="hidden">
+      <label>2. Send this reply code back to the host</label>
+      <textarea id="joinAnswer" readonly></textarea>
+      <div class="actions">
+        <button id="copyAnswer" class="secondary">Copy</button>
+        <span class="msg" id="joinAnswerMsg">Waiting for the host to connect…</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Game -->
+  <section id="gameView" class="card hidden">
+    <div id="status"></div>
+    <div class="board" id="board"></div>
+    <div class="score">
+      <span>You (<b id="meMark"></b>): <b id="sMe">0</b></span>
+      <span>Draws: <b id="sDraw">0</b></span>
+      <span>Opponent: <b id="sThem">0</b></span>
+    </div>
+    <div class="row">
+      <button id="btnAgain" disabled>Play again</button>
+    </div>
+    <div class="conn"><span class="dot" id="connDot"></span><span id="connText">Connected</span></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+
+// Public STUN server: only helps each browser discover its public address.
+// It never sees game traffic. All moves go directly browser-to-browser.
+const RTC_CONFIG = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
+const $ = (id) => document.getElementById(id);
+const show = (id) => {
+  for (const s of ["choose", "hostView", "joinView", "gameView"]) $(s).classList.toggle("hidden", s !== id);
+};
+
+let pc = null;      // RTCPeerConnection
+let dc = null;      // RTCDataChannel
+let me = null;      // "X" (host) or "O" (guest)
+
+/* ---------- Signaling codes (compressed SDP, copy/paste) ---------- */
+
+async function encode(desc) {
+  const json = JSON.stringify({ type: desc.type, sdp: desc.sdp });
+  const stream = new Blob([json]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+async function decode(code) {
+  const bin = atob(code.replace(/\s+/g, ""));
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return JSON.parse(await new Response(stream).text());
+}
+
+// Wait until all ICE candidates are gathered so a single code contains everything.
+function waitForIce(conn) {
+  if (conn.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, 5000);
+    conn.addEventListener("icegatheringstatechange", () => {
+      if (conn.iceGatheringState === "complete") { clearTimeout(timer); resolve(); }
+    });
+  });
+}
+
+function createPeer() {
+  const conn = new RTCPeerConnection(RTC_CONFIG);
+  conn.addEventListener("connectionstatechange", () => {
+    const st = conn.connectionState;
+    if (st === "failed") {
+      setConn(false, "Connection failed");
+      const target = me === "X" ? $("hostMsg") : $("joinAnswerMsg");
+      setMsg(target, "Connection failed. Your networks may block direct connections.", true);
+    } else if (st === "disconnected" || st === "closed") {
+      setConn(false, "Opponent disconnected");
+    } else if (st === "connected") {
+      setConn(true, "Connected");
+    }
+  });
+  return conn;
+}
+
+function setupChannel(channel) {
+  dc = channel;
+  dc.onopen = startMatch;
+  dc.onclose = () => setConn(false, "Opponent disconnected");
+  dc.onmessage = (e) => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    onPeerMessage(msg);
+  };
+}
+
+function send(msg) {
+  if (dc && dc.readyState === "open") dc.send(JSON.stringify(msg));
+}
+
+function setMsg(el, text, isErr = false) {
+  el.textContent = text;
+  el.classList.toggle("err", isErr);
+}
+
+async function copyText(textarea, msgEl) {
+  try {
+    await navigator.clipboard.writeText(textarea.value);
+  } catch {
+    textarea.select();
+    document.execCommand("copy");
+  }
+  const prev = msgEl.textContent;
+  setMsg(msgEl, "Copied!");
+  setTimeout(() => { if (msgEl.textContent === "Copied!") setMsg(msgEl, prev); }, 1500);
+}
+
+/* ---------- Host ---------- */
+
+$("btnHost").onclick = async () => {
+  me = "X";
+  show("hostView");
+  pc = createPeer();
+  setupChannel(pc.createDataChannel("ttt"));
+  await pc.setLocalDescription(await pc.createOffer());
+  await waitForIce(pc);
+  $("hostOffer").value = await encode(pc.localDescription);
+  $("copyOffer").disabled = false;
+};
+
+$("copyOffer").onclick = () => copyText($("hostOffer"), $("hostOfferMsg"));
+
+$("btnConnect").onclick = async () => {
+  const code = $("hostAnswer").value.trim();
+  if (!code) return setMsg($("hostMsg"), "Paste the reply code first.", true);
+  let desc;
+  try { desc = await decode(code); } catch { return setMsg($("hostMsg"), "That doesn't look like a valid code.", true); }
+  if (desc.type !== "answer") return setMsg($("hostMsg"), "That's an invite code, not a reply code.", true);
+  try {
+    await pc.setRemoteDescription(desc);
+    $("btnConnect").disabled = true;
+    setMsg($("hostMsg"), "Connecting…");
+  } catch (err) {
+    setMsg($("hostMsg"), "Couldn't use that code: " + err.message, true);
+  }
+};
+
+/* ---------- Guest ---------- */
+
+$("btnJoin").onclick = () => { me = "O"; show("joinView"); $("joinOffer").focus(); };
+
+$("btnReply").onclick = async () => {
+  const code = $("joinOffer").value.trim();
+  if (!code) return setMsg($("joinMsg"), "Paste the invite code first.", true);
+  let desc;
+  try { desc = await decode(code); } catch { return setMsg($("joinMsg"), "That doesn't look like a valid code.", true); }
+  if (desc.type !== "offer") return setMsg($("joinMsg"), "That's a reply code, not an invite code.", true);
+
+  $("btnReply").disabled = true;
+  setMsg($("joinMsg"), "Generating…");
+  try {
+    pc = createPeer();
+    pc.ondatachannel = (e) => setupChannel(e.channel);
+    await pc.setRemoteDescription(desc);
+    await pc.setLocalDescription(await pc.createAnswer());
+    await waitForIce(pc);
+    $("joinAnswer").value = await encode(pc.localDescription);
+    $("joinStep2").classList.remove("hidden");
+    setMsg($("joinMsg"), "");
+  } catch (err) {
+    $("btnReply").disabled = false;
+    setMsg($("joinMsg"), "Couldn't use that code: " + err.message, true);
+  }
+};
+
+$("copyAnswer").onclick = () => copyText($("joinAnswer"), $("joinAnswerMsg"));
+
+/* ---------- Game ---------- */
+
+const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+let board, turn, round = 0, over = false, winLine = null;
+const score = { me: 0, them: 0, draw: 0 };
+const cells = [];
+
+for (let i = 0; i < 9; i++) {
+  const b = document.createElement("button");
+  b.className = "cell";
+  b.setAttribute("aria-label", "Cell " + (i + 1));
+  b.onclick = () => playLocal(i);
+  $("board").appendChild(b);
+  cells.push(b);
+}
+
+function startMatch() {
+  show("gameView");
+  $("meMark").textContent = me;
+  setConn(true, "Connected");
+  newRound(1);
+}
+
+// X starts odd rounds, O starts even rounds.
+function newRound(n) {
+  round = n;
+  board = Array(9).fill(null);
+  turn = round % 2 === 1 ? "X" : "O";
+  over = false;
+  winLine = null;
+  render();
+}
+
+function playLocal(i) {
+  if (over || turn !== me || board[i]) return;
+  send({ type: "move", i, round });
+  applyMove(i, me);
+}
+
+function onPeerMessage(msg) {
+  const them = me === "X" ? "O" : "X";
+  if (msg.type === "move") {
+    const i = msg.i;
+    if (msg.round !== round || over || turn !== them || !Number.isInteger(i) || i < 0 || i > 8 || board[i]) return;
+    applyMove(i, them);
+  } else if (msg.type === "restart") {
+    // Round numbers make simultaneous "Play again" clicks harmless.
+    if (Number.isInteger(msg.round) && msg.round > round) newRound(msg.round);
+  }
+}
+
+function applyMove(i, mark) {
+  board[i] = mark;
+  winLine = LINES.find(([a, b, c]) => board[a] && board[a] === board[b] && board[a] === board[c]) || null;
+  if (winLine) {
+    over = true;
+    if (board[winLine[0]] === me) score.me++; else score.them++;
+  } else if (board.every(Boolean)) {
+    over = true;
+    score.draw++;
+  } else {
+    turn = mark === "X" ? "O" : "X";
+  }
+  render();
+}
+
+$("btnAgain").onclick = () => {
+  if (!over) return;
+  newRound(round + 1);
+  send({ type: "restart", round });
+};
+
+function render() {
+  cells.forEach((c, i) => {
+    c.textContent = board[i] || "";
+    c.className = "cell" + (board[i] ? " " + board[i] : "") + (winLine && winLine.includes(i) ? " win" : "");
+    const playable = !over && turn === me && !board[i];
+    c.disabled = !playable;
+    if (playable) c.classList.add("playable");
+  });
+
+  let text;
+  if (winLine) text = board[winLine[0]] === me ? "You win! 🎉" : "You lose.";
+  else if (over) text = "It's a draw.";
+  else text = turn === me ? `Your turn (${me})` : "Opponent's turn…";
+  $("status").textContent = text;
+
+  $("sMe").textContent = score.me;
+  $("sThem").textContent = score.them;
+  $("sDraw").textContent = score.draw;
+  $("btnAgain").disabled = !over || !dc || dc.readyState !== "open";
+}
+
+function setConn(ok, text) {
+  $("connDot").classList.toggle("off", !ok);
+  $("connText").textContent = text;
+  if (!ok && board) { $("btnAgain").disabled = true; cells.forEach((c) => (c.disabled = true)); }
+}
+</script>
+</body>
+</html>
